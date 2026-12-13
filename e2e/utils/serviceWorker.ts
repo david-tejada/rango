@@ -1,4 +1,5 @@
 import type { TargetType } from "puppeteer";
+import { sleep } from "./testHelpers";
 
 async function getServiceWorker() {
 	const workerTarget = await browser.waitForTarget(
@@ -48,4 +49,20 @@ export async function setSetting<T>(key: string, value: T) {
 		},
 		{ key, value }
 	);
+}
+
+/**
+ * Stop the extension's service worker, like the browser does when it has been
+ * idle for a while. It starts again on the next extension event.
+ */
+export async function stopServiceWorker() {
+	// The store writes most values to storage one second after the last change.
+	// The browser only stops a worker that has been idle for much longer than
+	// that, so those writes have always happened by then. Stopping it sooner
+	// would make it restart with stale values, like the tab markers from before
+	// the current tab existed.
+	await sleep(2000);
+
+	const worker = await getServiceWorker();
+	await worker.close();
 }
