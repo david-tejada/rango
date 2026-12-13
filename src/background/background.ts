@@ -1,3 +1,4 @@
+import { Mutex } from "async-mutex";
 import browser, { type Runtime } from "webextension-polyfill";
 import { getHostPattern } from "../common/getHostPattern";
 import { settings } from "../common/settings/settings";
@@ -14,7 +15,7 @@ import { UnreachableContentScriptError } from "./messaging/UnreachableContentScr
 import { toggleKeyboardClicking } from "./settings/keyboardClicking";
 import { trackRecentTabs } from "./tabs/focusPreviousTab";
 import { setTabLastSounded } from "./tabs/focusTabBySound";
-import { getCurrentTab, getRequiredCurrentTab } from "./tabs/getCurrentTab";
+import { getRequiredCurrentTab } from "./tabs/getCurrentTab";
 import {
 	addTabMarkerListeners,
 	initializeAndReconcileTabMarkers,
@@ -147,6 +148,7 @@ browser.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
 	});
 
 	await initializeAndReconcileTabMarkers();
+	await swapLastCurrentTab();
 });
 
 // =============================================================================
@@ -155,6 +157,7 @@ browser.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
 browser.runtime.onStartup.addListener(async () => {
 	await store.clearTransientData();
 	await initializeAndReconcileTabMarkers();
+	await swapLastCurrentTab();
 	await setBrowserActionIcon();
 
 	// In Safari we need to create the menus every time the browser starts.
@@ -336,31 +339,9 @@ browser.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
 	}
 });
 
-let lastCurrentTab: browser.Tabs.Tab | undefined;
-
-(async () => {
+browser.tabs.onActivated.addListener(async () => {
 	try {
-		lastCurrentTab = await getCurrentTab();
-	} catch (error: unknown) {
-		console.error(error);
-	}
-})();
-
-browser.tabs.onActivated.addListener(async (activeInfo) => {
-	try {
-		const { tabId, windowId } = activeInfo;
-
-		// If the window also changes the update will be handled by the
-		// `windows.onFocusChanged` listener.
-		if (windowId !== lastCurrentTab?.windowId) return;
-
-		await sendMessageSafe("currentTabChanged", undefined, {
-			tabId: lastCurrentTab.id,
-		});
-
-		await sendMessageSafe("currentTabChanged", undefined, { tabId });
-
-		lastCurrentTab = await browser.tabs.get(tabId);
+		await notifyCurrentTabChanged();
 	} catch (error: unknown) {
 		console.error(error);
 	}
@@ -371,20 +352,60 @@ browser.windows.onFocusChanged.addListener(async (windowId) => {
 		// The window might not be valid. For example, if it's a devtools window.
 		if (!(await isValidWindow(windowId))) return;
 
-		if (lastCurrentTab) {
-			await sendMessageSafe("currentTabChanged", undefined, {
-				tabId: lastCurrentTab.id,
-			});
-		}
-
-		lastCurrentTab = await getRequiredCurrentTab();
-		await sendMessageSafe("currentTabChanged", undefined, {
-			tabId: lastCurrentTab.id,
-		});
+		await notifyCurrentTabChanged();
 	} catch (error: unknown) {
 		console.error(error);
 	}
 });
+
+const lastCurrentTabMutex = new Mutex();
+
+/**
+ * Tell the tab that stopped being the current tab and the one that is now the
+ * current tab, so they can update their title decorations.
+ */
+async function notifyCurrentTabChanged() {
+	const [previousTabId, currentTabId] = await swapLastCurrentTab();
+
+	if (previousTabId !== undefined && previousTabId !== currentTabId) {
+		await sendMessageSafe("currentTabChanged", undefined, {
+			tabId: previousTabId,
+		});
+	}
+
+	if (currentTabId !== undefined) {
+		await sendMessageSafe("currentTabChanged", undefined, {
+			tabId: currentTabId,
+		});
+	}
+}
+
+/**
+ * Save the current tab as the last current tab and return the one saved
+ * before it.
+ */
+async function swapLastCurrentTab() {
+	// Tab and window events can overlap when switching quickly. Handling them one
+	// at a time, and looking up the current tab instead of trusting the event,
+	// makes each one start from the tab the previous one saved, so no tab misses
+	// being told it stopped being current. The last current tab is in storage
+	// because the background service worker can stop at any time and lose its
+	// variables.
+	return lastCurrentTabMutex.runExclusive(async () => {
+		const previousTabId = await store.get("lastCurrentTabId");
+
+		// The same tab the content script's `isCurrentTab` considers current.
+		const [currentTab] = await browser.tabs.query({
+			active: true,
+			lastFocusedWindow: true,
+		});
+		if (currentTab?.id !== undefined) {
+			await store.set("lastCurrentTabId", currentTab.id);
+		}
+
+		return [previousTabId, currentTab?.id] as const;
+	});
+}
 
 async function isValidWindow(windowId: number) {
 	try {

@@ -49,3 +49,12 @@ export async function setSetting<T>(key: string, value: T) {
 		{ key, value }
 	);
 }
+
+/**
+ * Stop the extension's service worker, like the browser does when it has been
+ * idle for a while. It starts again on the next extension event.
+ */
+export async function stopServiceWorker() {
+	const worker = await getServiceWorker();
+	await worker.close();
+}

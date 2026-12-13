@@ -33,7 +33,7 @@ export async function getRequiredCurrentTabId(): Promise<number> {
 /**
  * Returns the current tab.
  */
-export async function getCurrentTab() {
+async function getCurrentTab() {
 	const currentTabArray = await browser.tabs.query({
 		currentWindow: true,
 		active: true,

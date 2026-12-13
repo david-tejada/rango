@@ -1,6 +1,10 @@
 import { type TalonAction } from "../src/typings/TalonAction";
 import { rangoCommandWithoutTarget } from "./utils/rangoCommands";
-import { setSetting, storageClipboard } from "./utils/serviceWorker";
+import {
+	setSetting,
+	stopServiceWorker,
+	storageClipboard,
+} from "./utils/serviceWorker";
 import { sleep } from "./utils/testHelpers";
 
 // There is another tab open before the current one that also gets a marker.
@@ -49,6 +53,17 @@ test("The tab marker is attached to the title while the tab isn't the current ta
 	);
 	expect(titleWhenCurrentAgain).toBe(
 		"Document - http://localhost:8080/basic.html"
+	);
+});
+
+test("The tab marker is attached when the tab stops being the current tab after the service worker restarts", async () => {
+	await stopServiceWorker();
+	await sleep(500);
+
+	const titleWhileInactive = await getTitleWhileInactive();
+
+	expect(titleWhileInactive).toBe(
+		`${tabMarker} | Document - http://localhost:8080/basic.html`
 	);
 });
 

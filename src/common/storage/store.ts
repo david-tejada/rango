@@ -10,6 +10,7 @@ type LabelStacks = Record<`labelStack:${number}`, LabelStack>;
 
 type ExtensionState = LabelStacks & {
 	tabsByRecency: number[];
+	lastCurrentTabId: number;
 	tabMarkers: TabMarkers;
 	showWhatsNewPageNextStartup: boolean;
 	hasSeenSettingsPage: boolean;
@@ -23,6 +24,12 @@ const localStorageSettingKeys = new Set<keyof Settings>(["hintsToggleTabs"]);
 const persistentLocalStorageKeys = new Set<keyof ExtensionState>([
 	"showWhatsNewPageNextStartup",
 ]);
+
+/**
+ * Keys written to storage right away instead of after `debounceWait`, because
+ * the background service worker can stop before a deferred write happens.
+ */
+const uncachedKeys = new Set<keyof ExtensionState>(["lastCurrentTabId"]);
 
 /**
  * A map of cached values in the store when the key uses the `useCache` option.
@@ -274,7 +281,7 @@ function getStorageOptions(key: keyof Store) {
 	return {
 		storageArea:
 			isSetting && !isLocalSetting ? syncStorage : browser.storage.local,
-		useCache: !isSetting,
+		useCache: !isSetting && !uncachedKeys.has(key as keyof ExtensionState),
 	};
 }
 
